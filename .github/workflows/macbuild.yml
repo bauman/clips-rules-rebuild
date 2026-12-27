@@ -9,10 +9,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-14 is deprecated (per actions/runner-images) but kept as a
-        # regression leg during the transition; macos-26 is the current runner.
-        # Both are Apple-Silicon (arm64) — this matrixes the macOS version.
-        os: [ macos-14, macos-26, macos-26-intel ]
+        # ⚠ macos-14 REMOVED 2026-12-27. It was kept as an older-OS regression leg
+        # while deprecated, but GitHub has now retired the label entirely: the job
+        # fails in 0s before checkout with
+        #     The configuration 'macos-14-arm64-us-default' is not supported
+        # which is a runner-availability error, not a build failure. Nothing in this
+        # repo can fix it, so the leg is gone.
+        #
+        # What remains: macos-26 (Apple Silicon, arm64) and macos-26-intel (x86_64),
+        # so both architectures are still covered. What is LOST is the older-macOS
+        # regression leg. If that matters, macos-15 is the likely replacement, but
+        # that label has NOT been verified here.
+        os: [ macos-26, macos-26-intel ]
     steps:
       - uses: actions/checkout@v5
         with:
