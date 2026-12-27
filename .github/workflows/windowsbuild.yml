@@ -38,23 +38,23 @@ jobs:
       # 631 640 641-4 641-5 641-6 642 70. The legacy -Dbuild-<id>=ON flags still
       # work and map onto it, but a step must never set two cores: they all define
       # the targets clips / clips-static / clipscli and would collide.
-      - name: build static 6.31 release (check only)
-        run:
-          mkdir cmake-build-static-631-release ;
-          cd cmake-build-static-631-release ;
-          cmake -DCLIPS_CORE=631   -Dstatic-cli=ON  -DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=True .. ;
-          cmake --build . --target ALL_BUILD --config Release  ;
+      # ⚠ NO Windows static leg for the FROZEN cores (6.31, 6.40, 6.4.1), removed
+      # 2026-12-27. Those three still use the per-target form
+      #     set_property(TARGET clipscli PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+      # which CMP0091 silently IGNORED under the old 3.12 floor, so the leg linked /MD
+      # while calling itself static. Raising the floor to 3.26 activated CMP0091: the
+      # property now applies to clipscli's own main.c while clips-static's objects stay
+      # /MD, and the link fails on unresolved __imp_isprint / __imp_srand / __imp_fwrite.
+      # Making it link properly would mean changing three FROZEN cores to do something
+      # they have never done, on a configuration nothing publishes, so per the freeze
+      # policy the dynamic leg below is the check. 6.4.2 keeps its static leg: it carries
+      # the corrected CMAKE_MSVC_RUNTIME_LIBRARY arrangement. Linux keeps static for these
+      # cores, where -static works and tests something real.
       - name: build dynamic 6.31 release (check only)
         run:
           mkdir cmake-build-dynamic-631-release ;
           cd cmake-build-dynamic-631-release ;
           cmake -DCLIPS_CORE=631   -Dstatic-cli=OFF -DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=True .. ;
-          cmake --build . --target ALL_BUILD --config Release  ;
-      - name: build static 6.40 release (check only)
-        run:
-          mkdir cmake-build-static-640-release ;
-          cd cmake-build-static-640-release ;
-          cmake -DCLIPS_CORE=640   -Dstatic-cli=ON  -DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=True .. ;
           cmake --build . --target ALL_BUILD --config Release  ;
       - name: build dynamic 6.40 release (check only)
         run:
@@ -69,14 +69,6 @@ jobs:
       # themselves are exercised on Windows -- nothing links against it any more
       # (clipspy-1.0.6 moved to 6.4.2, at the bottom of this job), and each 6.4.2 step
       # wipes c:\usr before installing, so nothing of 6.4.1 survives into an artifact.
-      - name: build static 6.4.1 release (check only)
-        run:
-          Remove-Item -LiteralPath "c:/usr" -Force -Recurse -ErrorAction Ignore ;
-          mkdir cmake-build-static-641-release ;
-          cd cmake-build-static-641-release ;
-          cmake -DCLIPS_CORE=641-6 -Dstatic-cli=ON  -DCMAKE_INSTALL_PREFIX=c:\usr  -DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=True .. ;
-          cmake --build . --target ALL_BUILD --config Release  ;
-          cmake --install . ;
       - name: build dynamic 6.4.1 release (check only)
         run:
           Remove-Item -LiteralPath "c:/usr" -Force -Recurse -ErrorAction Ignore ;

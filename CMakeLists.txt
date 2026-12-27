@@ -66,6 +66,11 @@ set(CLIPS_CORE_FALLBACK 642)
 #   _TEST_DIR  the matching test-core-* directory, or "" if there is none
 #   _LOADER    whether runtime-loader is built against this core
 #   _CLISMOKE  whether the clipscli stdin/stdout test is registered
+#   _REPROS    whether upstream-repros/ builds against this core. ⚠ OFF for 6.31:
+#              that core predates the 6.4 API entirely (no Environment type, no
+#              Activation, no GetNextActivation), so those programs cannot compile
+#              against it. Found by CI on 2026-12-27, not locally, because the
+#              frozen cores were last verified before upstream-repros existed.
 #   _PY        the clipspy release this core pairs with (documentation only)
 
 # 631: frozen build-only check; no test-core dir exists for it
@@ -73,6 +78,7 @@ set(CLIPS_CORE_DIR_631      core-6.31)
 set(CLIPS_TEST_DIR_631      "")
 set(CLIPS_CORE_LOADER_631   OFF)
 set(CLIPS_CORE_CLISMOKE_631 OFF)
+set(CLIPS_CORE_REPROS_631   OFF)
 set(CLIPS_CORE_PY_631       "0.3.3")
 
 # 640: frozen build-only check
@@ -80,6 +86,7 @@ set(CLIPS_CORE_DIR_640      core-6.40)
 set(CLIPS_TEST_DIR_640      "test-core-6.40")
 set(CLIPS_CORE_LOADER_640   OFF)
 set(CLIPS_CORE_CLISMOKE_640 OFF)
+set(CLIPS_CORE_REPROS_640   ON)
 set(CLIPS_CORE_PY_640       "1.0.0")
 
 # 641-4: dormant: CI does not build it, but clipspy-1.0.4 still points at this core
@@ -87,6 +94,7 @@ set(CLIPS_CORE_DIR_641-4      core-6.4.1)
 set(CLIPS_TEST_DIR_641-4      "test-core-6.4.1")
 set(CLIPS_CORE_LOADER_641-4   OFF)
 set(CLIPS_CORE_CLISMOKE_641-4 OFF)
+set(CLIPS_CORE_REPROS_641-4   ON)
 set(CLIPS_CORE_PY_641-4       "1.0.4")
 
 # 641-5: dormant: as 641-4, for clipspy-1.0.5
@@ -94,6 +102,7 @@ set(CLIPS_CORE_DIR_641-5      core-6.4.1)
 set(CLIPS_TEST_DIR_641-5      "test-core-6.4.1")
 set(CLIPS_CORE_LOADER_641-5   OFF)
 set(CLIPS_CORE_CLISMOKE_641-5 OFF)
+set(CLIPS_CORE_REPROS_641-5   ON)
 set(CLIPS_CORE_PY_641-5       "1.0.5")
 
 # 641-6: stale name: a 6.4.1 build-only check since clipspy 1.0.6 repointed at 6.4.2
@@ -101,6 +110,7 @@ set(CLIPS_CORE_DIR_641-6      core-6.4.1)
 set(CLIPS_TEST_DIR_641-6      "test-core-6.4.1")
 set(CLIPS_CORE_LOADER_641-6   OFF)
 set(CLIPS_CORE_CLISMOKE_641-6 OFF)
+set(CLIPS_CORE_REPROS_641-6   ON)
 set(CLIPS_CORE_PY_641-6       "none, 1.0.6 moved to 6.4.2")
 
 # 642: THE DEFAULT and the published core
@@ -108,6 +118,7 @@ set(CLIPS_CORE_DIR_642      core-6.4.2)
 set(CLIPS_TEST_DIR_642      "test-core-6.4.2")
 set(CLIPS_CORE_LOADER_642   ON)
 set(CLIPS_CORE_CLISMOKE_642 ON)
+set(CLIPS_CORE_REPROS_642   ON)
 set(CLIPS_CORE_PY_642       "1.0.6, published")
 
 # 70: pre-release svn snapshot; see APPLIED_CHANGES.md
@@ -115,6 +126,7 @@ set(CLIPS_CORE_DIR_70      core-7.0-r984)
 set(CLIPS_TEST_DIR_70      "test-core-7.0-r984")
 set(CLIPS_CORE_LOADER_70   ON)
 set(CLIPS_CORE_CLISMOKE_70 ON)
+set(CLIPS_CORE_REPROS_70   ON)
 set(CLIPS_CORE_PY_70       "none, pre-release")
 # core-7.0-r984 is an `svn export -r 984` of upstream's branches/70x/core, taken
 # 2026-12-23. It is a PRE-RELEASE snapshot, not a release: hence the revision in the
@@ -202,6 +214,7 @@ set(CLIPS_CORE_DIR  "${CMAKE_CURRENT_SOURCE_DIR}/${CLIPS_CORE_DIR_${CLIPS_CORE}}
 set(CLIPS_TEST_DIR  "${CLIPS_TEST_DIR_${CLIPS_CORE}}")
 set(CLIPS_CORE_LOADER "${CLIPS_CORE_LOADER_${CLIPS_CORE}}")
 set(CLIPS_CORE_CLISMOKE "${CLIPS_CORE_CLISMOKE_${CLIPS_CORE}}")
+set(CLIPS_CORE_REPROS "${CLIPS_CORE_REPROS_${CLIPS_CORE}}")
 
 message(STATUS "CLIPS core: ${CLIPS_CORE}  (dir ${CLIPS_CORE_DIR_${CLIPS_CORE}}, "
                "clipspy ${CLIPS_CORE_PY_${CLIPS_CORE}}) via ${_core_selected_by}")
@@ -264,7 +277,13 @@ endif()
 # registered as tests: they assert that an upstream bug is still present, so a passing
 # run means CLIPS is still wrong. Inside the NOT static-cli block because a static-cli
 # configure ships exactly one executable. See upstream-repros/README.md.
-add_subdirectory ("upstream-repros")
+#
+# ⚠ Gated on CLIPS_CORE_REPROS because these use the 6.4 API (Environment, Activation,
+# GetNextActivation) and 6.31 has none of it. Adding this directory unconditionally broke
+# the 6.31 leg of CI on 2026-12-27.
+if (CLIPS_CORE_REPROS)
+	add_subdirectory ("upstream-repros")
+endif ()
 
 # The matching test-core-* directory, from the table above. 6.31 has none, which is
 # why CLIPS_TEST_DIR can legitimately be empty.
