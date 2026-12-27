@@ -14,7 +14,7 @@
      HOTSWAP_LIB           a scratch path the hot-update test deploys onto, first
                            with the real plugin and then with the wrong one, so the
                            effect of a genuine reload is visible in the result */
-#ifdef WIN32
+#if defined(_WIN32)
 #  define CUBE_LIB    "cube.dll"
 #  define CUBE2_LIB   "cube2.dll"
 #  define CUBE_FOR_TESTING_LIB  "cubefortesting.dll"
@@ -33,7 +33,7 @@
 
 /* The assembly-backed plugins (IsOdd, IsPrime) build on aarch64 and x86-64, on
    both POSIX and Windows toolchains, so they need a name on every platform. */
-#ifdef WIN32
+#if defined(_WIN32)
 #  define ISODD_LIB  "isodd.dll"
 #  define ISPRIME_LIB "isprime.dll"
 #  define MATMUL_LIB  "matrixmultiply.dll"

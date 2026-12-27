@@ -1,0 +1,28 @@
+--- a/sortfun.c
++++ b/sortfun.c
+@@ -46,6 +46,7 @@
+ #include "memalloc.h"
+ #include "multifld.h"
+ #include "sysdep.h"
++#include "constrct.h"   /* ConstructData -> DanglingConstructs */
+ 
+ #include "sortfun.h"
+ 
+@@ -100,7 +101,9 @@
+   UDFValue *item2)
+   {
+    UDFValue returnValue;
++   int danglingConstructs;
+ 
++   danglingConstructs = ConstructData(theEnv)->DanglingConstructs;
+    SortFunctionData(theEnv)->SortComparisonFunction->argList = GenConstant(theEnv,item1->header->type,item1->value);
+    SortFunctionData(theEnv)->SortComparisonFunction->argList->nextArg = GenConstant(theEnv,item2->header->type,item2->value);
+    ExpressionInstall(theEnv,SortFunctionData(theEnv)->SortComparisonFunction);
+@@ -108,6 +111,7 @@
+    ExpressionDeinstall(theEnv,SortFunctionData(theEnv)->SortComparisonFunction);
+    ReturnExpression(theEnv,SortFunctionData(theEnv)->SortComparisonFunction->argList);
+    SortFunctionData(theEnv)->SortComparisonFunction->argList = NULL;
++   ConstructData(theEnv)->DanglingConstructs = danglingConstructs;
+ 
+    if (returnValue.value == FalseSymbol(theEnv))
+      { return false; }

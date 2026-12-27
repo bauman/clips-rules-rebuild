@@ -1,7 +1,7 @@
 #include "clips.h"
 #include <stdbool.h>
 #include <time.h>
-#include "uuid/uuid4.h"
+#include "uuid4.h"
 
 #define PERSONA_TEMPLATE_NAME "persona"
 #define SUBJECT_TEMPLATE_NAME "subject"

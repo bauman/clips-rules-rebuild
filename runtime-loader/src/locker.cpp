@@ -1,4 +1,4 @@
-#ifdef WIN32
+#if defined(_WIN32)
 #include <Windows.h>
 #else
 #include <pthread.h>
@@ -12,7 +12,7 @@
 
 
 void* create_lock() {
-#ifdef WIN32
+#if defined(_WIN32)
     SRWLOCK * srwLock = (SRWLOCK *)calloc(1, sizeof(SRWLOCK));
     if (srwLock) {
         InitializeSRWLock(srwLock);
@@ -26,7 +26,7 @@ void* create_lock() {
 
 void free_lock(void* v_lock) {
     if (!v_lock) { return; }
-#ifndef WIN32
+#if !defined(_WIN32)
     /* A Windows SRWLOCK needs no explicit destroy; POSIX rwlocks do. */
     pthread_rwlock_destroy((pthread_rwlock_t*)v_lock);
 #endif
@@ -71,7 +71,7 @@ long loader_env_unregister(void) { return the_active_envs.fetch_sub(1, std::memo
 long loader_env_active(void)     { return the_active_envs.load(std::memory_order_acquire); }
 
 void   lock_read(void* v_lock) {
-#ifdef WIN32
+#if defined(_WIN32)
     SRWLOCK* srwLock = (SRWLOCK*)v_lock;
     if (srwLock) {
         AcquireSRWLockShared(srwLock);
@@ -84,7 +84,7 @@ void   lock_read(void* v_lock) {
 }
 
 void   lock_write(void* v_lock) {
-#ifdef WIN32
+#if defined(_WIN32)
     SRWLOCK* srwLock = (SRWLOCK*)v_lock;
     if (srwLock) {
         AcquireSRWLockExclusive(srwLock);
@@ -97,7 +97,7 @@ void   lock_write(void* v_lock) {
 }
 
 void   unlock_read(void* v_lock) {
-#ifdef WIN32
+#if defined(_WIN32)
     SRWLOCK* srwLock = (SRWLOCK*)v_lock;
     if (srwLock) {
         ReleaseSRWLockShared(srwLock);
@@ -110,7 +110,7 @@ void   unlock_read(void* v_lock) {
 }
 
 void   unlock_write(void* v_lock) {
-#ifdef WIN32
+#if defined(_WIN32)
     SRWLOCK* srwLock = (SRWLOCK*)v_lock;
     if (srwLock) {
         ReleaseSRWLockExclusive(srwLock);

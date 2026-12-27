@@ -1,0 +1,44 @@
+--- a/clips/facts.py
++++ b/clips/facts.py
+@@ -64,7 +64,7 @@
+ 
+     def __del__(self):
+         try:
+-            lib.ReleaseFact(self._env, self._fact)
++            lib.ReleaseFact(self._fact)
+         except (AttributeError, TypeError):
+             pass  # mostly happening during interpreter shutdown
+ 
+--- a/clips/agenda.py
++++ b/clips/agenda.py
+@@ -165,8 +165,8 @@
+         Equivalent to the CLIPS (remove-break) function.
+ 
+         """
+-        if not lib.RemoveBreak(self._env, self._ptr()):
+-            raise CLIPSError("No breakpoint set")
++        if not lib.RemoveBreak(self._ptr()):
++            raise CLIPSError(self._env, 'No breakpoint set')
+ 
+     def undefine(self):
+         """Undefine the Rule.
+@@ -385,8 +385,7 @@
+ 
+     def delete_activations(self):
+         """Delete all activations in the agenda."""
+-        if not lib.DeleteActivation(self._env, ffi.NULL):
+-            raise CLIPSError(self._env)
++        lib.RemoveAllActivations(self._env)
+ 
+     def clear_focus(self):
+         """Remove all modules from the focus stack.
+--- a/lib/clips.cdef
++++ b/lib/clips.cdef
+@@ -517,6 +517,7 @@
+ Defmodule *PopFocus(Environment *);
+ Defmodule *GetFocus(Environment *);
+ void DeleteAllActivations(Defmodule *);
++void RemoveAllActivations(Environment *);
+ long long Run(Environment *, long long);
+ 
+ /*********************/

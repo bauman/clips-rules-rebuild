@@ -34,14 +34,23 @@
 /* Defined in the per-(architecture, toolchain) assembly source. */
 extern int is_prime_asm(long long n);
 
-void IsPrime(
+/* ⚠ EXPORTED AS IsPrimeASM, NOT IsPrime, AND THAT IS NOT COSMETIC.
+   CLIPS 7.0 added `bool IsPrime(size_t)` to its own utility.h (it is absent from
+   6.4.2). A plugin that includes clips.h and also defines IsPrime therefore gets
+   "conflicting types for 'IsPrime'" and does not compile against 7.0 at all.
+   This is the dispatcher's documented name-uniqueness constraint (see F4 in
+   dispatcher.h) biting at a level that constraint did not anticipate: not a clash
+   between two plugins, but between a plugin and the core's own public API, which
+   can appear underneath you on any core upgrade.
+   The assembly core keeps its own name, is_prime_asm, and is unaffected. */
+void IsPrimeASM(
 	Environment* env,
 	UDFContext* udfc,
 	UDFValue* out)
 {
 	UDFValue theArg;
 	/* Under the dispatcher, argument 1 is the dispatch name; argument 2 onward
-	   are the real call arguments. IsPrime takes a single integer.
+	   are the real call arguments. IsPrimeASM takes a single integer.
 
 	   Retrieve arg 2 PERMISSIVELY (ANY_TYPE_BITS) and check the type ourselves: a
 	   restrictive mask like INTEGER_BIT would make CLIPS raise a hard [ARGACCES2]

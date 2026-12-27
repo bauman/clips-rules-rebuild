@@ -50,6 +50,35 @@ add_executable(008_STRING_FN  008_UserDefinedStringFunction.c)
 target_link_libraries(008_STRING_FN clips-static )
 add_test(008_STRING_FN 008_STRING_FN)
 
+# 009 characterises a CLIPS behaviour rather than testing our own code: an embedded
+# AssertString that activates a rule resolving a deffunction during matching leaves
+# ConstructData->DanglingConstructs set, so the next Clear() refuses even though
+# nothing is held. Reported as noxdafox/clipspy#72; the cause is in CLIPS. The test
+# FAILS ON PURPOSE if that behaviour changes, which is the signal we want when the
+# vendored CLIPS is upgraded or patched. See the header comment in the .c file.
+add_executable(009_DANGLING_CLEAR  009_DanglingConstructs_Clear.c)
+target_link_libraries(009_DANGLING_CLEAR clips-static )
+add_test(009_DANGLING_CLEAR 009_DANGLING_CLEAR)
+
+# 010: the clipspy #73 leak. A retained fact, retracted by Clear() and then
+# released, is parked on the garbage frame and DestroyEnvironment never flushes.
+# Asserts the PATCHED behaviour, so it FAILS ON PURPOSE under -Dpatch-642=OFF. It
+# also pins the contract that a fact still RETAINED at teardown is reported rather
+# than silently reclaimed. Captures its own stdout across teardown, because
+# [ENVRNMNT8] is a bare printf and not routed.
+add_executable(010_GARBAGE_TEARDOWN  010_GarbageFactTeardown.c)
+target_link_libraries(010_GARBAGE_TEARDOWN clips-static )
+add_test(010_GARBAGE_TEARDOWN 010_GARBAGE_TEARDOWN)
+
+# 011: the other two self-contained install/evaluate/deinstall owners found by auditing
+# every ExpressionInstall call site -- (sort <deffunction>) in sortfun.c and the
+# embedder-facing FunctionCallBuilder in evaluatn.c. Both leave a stale
+# DanglingConstructs mark unpatched, both independently reproducible. FAILS ON PURPOSE
+# under -Dpatch-642=OFF.
+add_executable(011_DANGLING_OWNERS  011_DanglingConstructs_Owners.c)
+target_link_libraries(011_DANGLING_OWNERS clips-static )
+add_test(011_DANGLING_OWNERS 011_DANGLING_OWNERS)
+
 
 
 if (WIN32)

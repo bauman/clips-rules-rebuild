@@ -1,0 +1,42 @@
+--- a/miscfun.c
++++ b/miscfun.c
+@@ -155,6 +155,7 @@
+ #include "tmpltutl.h"
+ #endif
+ 
++#include "constrct.h"   /* ConstructData -> DanglingConstructs */
+ #include "miscfun.h"
+ 
+ #define MISCFUN_DATA 9
+@@ -1247,6 +1248,7 @@
+   UDFContext *context,
+   UDFValue *returnValue)
+   {
++   int danglingConstructs;
+    size_t j;
+    UDFValue theArg;
+    Expression theReference;
+@@ -1298,6 +1300,7 @@
+    /* Add the arguments to the expression. */
+    /*======================================*/
+ 
++   danglingConstructs = ConstructData(theEnv)->DanglingConstructs;
+    ExpressionInstall(theEnv,&theReference);
+ 
+    while (UDFHasNextArgument(context))
+@@ -1305,6 +1308,7 @@
+       if (! UDFNextArgument(context,ANY_TYPE_BITS,&theArg))
+         {
+          ExpressionDeinstall(theEnv,&theReference);
++         ConstructData(theEnv)->DanglingConstructs = danglingConstructs;
+          return;
+         }
+ 
+@@ -1395,6 +1399,7 @@
+ 
+    ExpressionDeinstall(theEnv,&theReference);
+    ReturnExpression(theEnv,theReference.argList);
++   ConstructData(theEnv)->DanglingConstructs = danglingConstructs;
+   }
+ 
+ /***********************************/

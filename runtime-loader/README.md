@@ -379,6 +379,42 @@ performed, so `"./libcube.so"` and `"/opt/x/libcube.so"` are two libraries even
 when they are the same file — the second is refused with `-4`. Use one consistent
 spelling throughout your rule base.
 
+**The string is passed verbatim to `dlopen`/`LoadLibrary`.** The loader does not
+interpret it, canonicalise it, probe the filesystem, add a prefix or extension, or
+try another spelling — it is `_strdup`d as the table key and handed to the platform
+loader exactly as the fact supplied it.
+
+**There is therefore no required form.** Absolute, relative and bare names are all
+accepted, and each means whatever the host OS says it means. Resolution is the
+platform loader's behaviour and so the **caller's responsibility**: pass
+`"./libcube.so"` when it is not in the current directory and that is the loader's
+answer, not a defect here — the failure is reported faithfully as `loaded -3`.
+Deliberate, and the same reasoning as the identity rule above: a partial guard would
+have to guess which spelling you meant, and would only create a false sense of
+protection.
+
+> ⚠ **What that delegation costs is portability — the two loaders disagree.**
+> Measured 2026-12-22, Windows Server 2022 vs POSIX:
+>
+> | spelling | POSIX `dlopen` | Windows `LoadLibrary` |
+> |---|---|---|
+> | `"libcube.so"` / `"cube.dll"` | `LD_LIBRARY_PATH`, cache, default dirs — **not** cwd | exe dir, system dirs, cwd, then `PATH` |
+> | `"./libcube.so"` / `"./cube.dll"` | **strictly** cwd | appended to *every* search token — resolves beside the `.exe` |
+> | `"/abs/path"` | exactly that file | exactly that file |
+>
+> **Only the absolute form means the same thing on both.** Verified: with the exe in
+> `C:\iso` and cwd `C:\probe`, both `"cube.dll"` and `"./cube.dll"` loaded when only
+> `C:\iso` held the DLL — POSIX would have failed the `"./"` case.
+>
+> ⚠ A relative or bare name on Windows is also a **DLL-hijacking surface**, and the
+> name arrives from a **CLIPS fact** — so a relative name in rule data can be
+> satisfied by any directory earlier in the search order, `PATH` included. Another
+> reason to prefer an absolute path, though it is not required.
+>
+> The `-4` rule still catches the overlap (both spellings in one rule base ⇒ the
+> second is refused, error slot naming the first) — but note that on Windows those
+> two spellings are genuinely the **same file**, which cannot happen on POSIX.
+
 This is deliberate. `realpath()` would collapse that case *and* resolve symlinks,
 but hard links, bind mounts and separate copies still produce distinct paths for
 identical content; keying on device+inode would catch hard links but still miss

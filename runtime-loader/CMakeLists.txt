@@ -10,11 +10,31 @@
 #                       pre-registered (see app/main.c),
 #   * testdispatch    — the regression test (CTest).
 #
-# Built against the in-tree core-6.4.2 (the primary published C library): links
-# the `clips` shared target and includes ../core-6.4.2 for clips.h. Added by the
-# top-level CMakeLists only when build-642 is ON.
+# Built against whichever in-tree core the configure selected: links the `clips`
+# shared target and takes clips.h from CLIPS_CORE_DIR, which the top-level
+# CMakeLists sets next to the matching add_subdirectory. Added by the top-level
+# CMakeLists for cores whose table row sets CLIPS_CORE_LOADER ON (6.4.2 and 7.0).
+#
+# ⚠ DO NOT hardcode a core directory here. This line read `../core-6.4.2/` until
+# 2026-12-23, which was correct only because 6.4.2 was the sole core that built this
+# component. Pointing it at one core while `clips` resolves to another compiles
+# against one set of headers and links a different library, and that combination
+# BUILDS -- it fails later and somewhere else, if at all.
+if (NOT CLIPS_CORE_DIR)
+	message(FATAL_ERROR
+		"runtime-loader needs CLIPS_CORE_DIR, which the top-level CMakeLists sets "
+		"when it selects a core. Building this directory standalone is not "
+		"supported; configure from the repo root with -DCLIPS_CORE=642 or "
+		"-DCLIPS_CORE=70.")
+endif ()
 
-INCLUDE_DIRECTORIES(../core-6.4.2/ include)
+INCLUDE_DIRECTORIES(${CLIPS_CORE_DIR} include)
+
+# uthash comes from third-party/, not from a copy in include/. ⚠ There used to be a
+# runtime-loader/include/uthash.h, and it had silently drifted: it was the 2003-2021
+# upstream snapshot while test-core-6.4.2/bdi carried the 2003-2025 one, both of them
+# claiming `#define UTHASH_VERSION 2.3.0` (upstream has not bumped that macro in years,
+# so it does not distinguish them). Consolidated 2026-12-23 onto the newer file.
 
 # locker.cpp relies on C++11 for the thread-safe once-init guarantees (atomics,
 # std::mutex, and thread-safe local-static init). Require it explicitly rather
@@ -30,8 +50,8 @@ set(DISPATCHER_SOURCES
 # --- reusable library: shared + static ---
 add_library(dispatcher SHARED ${DISPATCHER_SOURCES})
 add_library(dispatcher-static STATIC ${DISPATCHER_SOURCES})
-target_link_libraries(dispatcher clips)
-target_link_libraries(dispatcher-static clips)
+target_link_libraries(dispatcher clips uthash)
+target_link_libraries(dispatcher-static clips uthash)
 
 if (WIN32)
 	set_target_properties(dispatcher PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
@@ -327,8 +347,22 @@ if (WIN32)
 endif ()
 
 # --- install the first-class app + library ---
-install(TARGETS runtime-clips DESTINATION bin)
-install(TARGETS dispatcher DESTINATION lib)
-install(TARGETS dispatcher-static DESTINATION lib/static)
-install(FILES include/dispatcher.h include/loader.h include/locker.h
-	DESTINATION include/runtime-loader)
+# ⚠ NOTHING from this component is shipped by a static-cli configure. static-cli
+# means one artifact -- a self-contained clipscli that can be dropped anywhere with
+# no dependencies -- so runtime-clips, libdispatcher and the loader headers are all
+# withheld there, exactly as core-*/CMakeLists.txt withholds libclips and the CLIPS
+# headers. (They still BUILD, so ctest runs; they are simply never installed.)
+#
+# Shipping them from a static build would be self-defeating in any case: a runtime
+# PLUGIN LOADER is the opposite of a dependency-free binary -- runtime-clips
+# dynamically links libclips and libdispatcher and then dlopen/LoadLibrary's plugins
+# at runtime. The dynamic configure installs all of it, as before.
+if (static-cli)
+	message(STATUS "runtime-loader: static-cli=ON -- building but NOT installing runtime-clips/libdispatcher")
+else ()
+	install(TARGETS runtime-clips DESTINATION bin)
+	install(TARGETS dispatcher DESTINATION lib)
+	install(TARGETS dispatcher-static DESTINATION lib/static)
+	install(FILES include/dispatcher.h include/loader.h include/locker.h
+		DESTINATION include/runtime-loader)
+endif ()

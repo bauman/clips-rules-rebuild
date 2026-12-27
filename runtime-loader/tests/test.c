@@ -27,7 +27,7 @@ int see_if_it_works() {
 			return -1;
 		}
 		theFB = CreateFactBuilder(theEnv, "functions");
-#ifdef WIN32
+#if defined(_WIN32)
 		FBPutSlotCLIPSLexeme(theFB, "library", CreateString(theEnv, "cube.dll"));
 #elif defined(__APPLE__)
         FBPutSlotCLIPSLexeme(theFB, "library", CreateString(theEnv, "./libcube.dylib"));

@@ -1,0 +1,23 @@
+--- a/envrnbld.c
++++ b/envrnbld.c
+@@ -209,6 +209,20 @@
+    bool rv = true;
+ 
+    theMemData = MemoryData(theEnvironment);
++
++   /*=============================================================*/
++   /* Flush the current garbage frame before the per-module       */
++   /* deallocation routines run. Facts retracted since the last   */
++   /* flush point are parked on the frame, and 6.42 removed the   */
++   /* loop in DeallocateFactData that used to return them, so     */
++   /* without this they are never reclaimed and teardown reports  */
++   /* [ENVRNMNT8]. Going through the normal flush keeps the       */
++   /* AtomDeinstall bookkeeping that RemoveGarbageFacts performs, */
++   /* and leaves anything still busy for the report, since a      */
++   /* non-zero busyCount means the embedder never released it.    */
++   /*=============================================================*/
++
++   CleanCurrentGarbageFrame(theEnvironment,NULL);
+ 
+    ReleaseMem(theEnvironment,-1);
+ 
