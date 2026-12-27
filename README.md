@@ -27,10 +27,17 @@ The top-level `CMakeLists.txt` builds one version pair at a time, chosen by opti
 | `-Dbuild-640=ON` | 6.40 | 1.0.0 |
 | `-Dbuild-641-4=ON` | 6.4.1 | 1.0.4 |
 | `-Dbuild-641-5=ON` | 6.4.1 | 1.0.5 |
-| `-Dbuild-641-6=ON` **(default)** | 6.4.1 | 1.0.6 |
-| `-Dbuild-642=ON` | 6.4.2 | 1.0.0 |
+| `-Dbuild-641-6=ON` | 6.4.1 | — (build-only check) |
+| `-Dbuild-642=ON` **(default)** | 6.4.2 | 1.0.6 |
 
-Additional option: `-Dstatic-cli=ON` builds a statically-linked `clipscli` (default OFF).
+Additional options:
+
+- `-Dstatic-cli=ON` builds a statically-linked `clipscli` (default OFF; unsupported on macOS).
+- `-Dpatch-642=OFF` disables the one build-time patch to vendored CLIPS source. It is **ON by
+  default** and fixes a 6.4.2 bug where facts that were retained and then retracted are never
+  freed at `DestroyEnvironment` (upstream clipspy
+  [#73](https://github.com/noxdafox/clipspy/issues/73)). The checked-in `core-6.4.2/` source
+  is untouched — the patch is applied to a copy in the build tree. See `patches/README.md`.
 
 ## How it works
 
@@ -40,8 +47,11 @@ archive (`clips-static`), and the `clipscli` executable. `cmake --install` lays 
 libraries, and the CLI under `CMAKE_INSTALL_PREFIX`.
 
 **clipspy.** Built separately from CMake using cffi: `setup.py bdist_wheel` invokes
-`clips/clips_build.py`, which compiles against the freshly-installed `libclips` plus the
-local core headers and reads the API surface from `lib/clips.cdef`.
+`clips/clips_build.py`, which compiles against the local core headers
+(`include_dirs=["../core-6.4.2/"]` for 1.0.6), links the freshly-installed `libclips`, and
+reads the API surface from `lib/clips.cdef`. Headers and library come from two different
+places and nothing checks that they match, so build the wheel **after** installing the core
+you intend it to pair with.
 
 ## Building
 
@@ -49,7 +59,7 @@ local core headers and reads the API surface from `lib/clips.cdef`.
 
 ```sh
 mkdir build && cd build
-cmake -Dbuild-641-6=ON -DCMAKE_INSTALL_PREFIX=/usr ..   # pick a version option
+cmake -Dbuild-642=ON -DCMAKE_INSTALL_PREFIX=/usr ..     # pick a version option (642 pairs with clipspy 1.0.6)
 cmake --build . --config Release
 ctest                                                   # run the test-core-* suite
 sudo cmake --install .
@@ -67,7 +77,7 @@ For a static CLI, add `-Dstatic-cli=ON`.
 
 ```powershell
 mkdir build; cd build
-cmake -Dbuild-641-6=ON -DCMAKE_INSTALL_PREFIX=c:\usr -DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=True ..
+cmake -Dbuild-642=ON -DCMAKE_INSTALL_PREFIX=c:\usr -DCMAKE_WINDOWS_EXPORT_ALL_SYMBOLS=True ..
 cmake --build . --target ALL_BUILD --config Release
 cmake --install .
 ```

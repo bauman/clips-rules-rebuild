@@ -4,7 +4,7 @@
 #include "clips.h"
 
 
-#ifdef WIN32
+#if defined(_WIN32)
 
 #else
 #define _strdup strdup

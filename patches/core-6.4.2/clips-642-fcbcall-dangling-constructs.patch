@@ -1,0 +1,50 @@
+--- a/evaluatn.c
++++ b/evaluatn.c
+@@ -83,6 +83,7 @@
+ 
+ #include "argacces.h"
+ #include "commline.h"
++#include "constrct.h"   /* ConstructData -> DanglingConstructs */
+ #include "constant.h"
+ #include "envrnmnt.h"
+ #include "factmngr.h"
+@@ -1489,6 +1490,7 @@
+    size_t i, j;
+    UDFValue udfReturnValue;
+    GCBlock gcb;
++   int danglingConstructs;
+ 
+    /*==========================*/
+    /* Check for NULL pointers. */
+@@ -1571,6 +1573,7 @@
+         }
+      }
+       
++   danglingConstructs = ConstructData(theEnv)->DanglingConstructs;
+    ExpressionInstall(theEnv,&theReference);
+    
+    /*===========================================================*/
+@@ -1584,6 +1587,7 @@
+         {
+          ExpressionDeinstall(theEnv,&theReference);
+          ReturnExpression(theEnv,theReference.argList);
++         ConstructData(theEnv)->DanglingConstructs = danglingConstructs;
+          return FCBE_ARGUMENT_COUNT_ERROR;
+         }
+      }
+@@ -1602,6 +1606,7 @@
+         {
+          ExpressionDeinstall(theEnv,&theReference);
+          ReturnExpression(theEnv,theReference.argList);
++         ConstructData(theEnv)->DanglingConstructs = danglingConstructs;
+          if (theError == FAE_TYPE_ERROR) return FCBE_ARGUMENT_TYPE_ERROR;
+          else if (theError == FAE_COUNT_ERROR) return FCBE_ARGUMENT_COUNT_ERROR;
+          else
+@@ -1643,6 +1648,7 @@
+ 
+    ExpressionDeinstall(theEnv,&theReference);
+    ReturnExpression(theEnv,theReference.argList);
++   ConstructData(theEnv)->DanglingConstructs = danglingConstructs;
+ 
+    /*================================*/
+    /* Restore the old garbage frame. */

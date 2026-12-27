@@ -18,7 +18,7 @@
  * a path absolute and does not resolve symlinks, but all we need is a DIFFERENT
  * SPELLING of the same file, which is exactly what it produces.
  */
-#ifdef WIN32
+#if defined(_WIN32)
 #  define ABSPATH(dst, src) _fullpath((dst), (src), sizeof(dst))
 #else
 #  define ABSPATH(dst, src) realpath((src), (dst))

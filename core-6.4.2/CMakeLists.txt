@@ -3,6 +3,27 @@
 if(WIN32)
 	add_definitions(-DWIN_MVC=1)
 	add_definitions(-D_CRT_SECURE_NO_WARNINGS)
+	# --- static-cli: statically link the MSVC runtime (FIXED 2026-12-22) ----------
+	# The old attempt was `set_property(TARGET clipscli PROPERTY MSVC_RUNTIME_LIBRARY
+	# "MultiThreaded")` down beside the clipscli target, and it did NOTHING:
+	# MSVC_RUNTIME_LIBRARY picks /MT vs /MD for a target's OWN translation units, and
+	# `add_executable(clipscli)` has none -- every object comes from the `main` OBJECT
+	# library and clips-static, which kept the default /MD. Measured: the "static" CLI
+	# imported VCRUNTIME140.dll and the whole api-ms-win-crt-* set, exactly like the
+	# dynamic one.
+	#
+	# It has to be the VARIABLE, set HERE, before any add_library below: the variable
+	# initialises the property on every target created afterwards, which is the only
+	# way to reach ~150 OBJECT libraries. (Per-target is not an option -- `clips`
+	# SHARED and `clips-static` link the SAME objects, compiled once, so they cannot
+	# differ; and setting it on clips-static alone while the objects stay /MD is an
+	# LNK2038 RuntimeLibrary mismatch.) Requires CMP0091 NEW, i.e. the 3.26 floor in
+	# the top-level CMakeLists.
+	#
+	# Verified: clipscli.exe 828 KB with CRT imports -> 1102 KB with NONE.
+	if(static-cli)
+		set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
+	endif()
 else()
 	set(CMAKE_C_OUTPUT_EXTENSION .o)
 	add_compile_options("-fpic")
@@ -50,6 +71,98 @@ set( OBJNAMES
         tmpltpsr tmpltrhs tmpltutl userdata userfunctions
         utility watch
 )
+
+# --- build-time patches to vendored CLIPS source -----------------------------
+# ⚠ MUST STAY ABOVE EVERY add_library() BELOW. The block sets ENVRNBLD_SOURCE /
+# COMMLINE_SOURCE, and CMake variables are not lazily evaluated -- a target created
+# before this point reads an EMPTY value. add_library(commline ...) is one of the
+# first targets in this file, which is why this sits here rather than beside the
+# targets it affects.
+option(patch-642 "apply patches/core-6.4.2/*.patch to the 6.4.2 build" ON)
+
+# Sources that a patch rewrites are compiled from the patched COPY. Keep this list
+# and PATCH_642_FILES in step; each entry is <source> -> <variable the add_library
+# below reads>.
+set(ENVRNBLD_SOURCE envrnbld.c)
+set(COMMLINE_SOURCE  commline.c)
+set(MISCFUN_SOURCE   miscfun.c)
+set(SORTFUN_SOURCE   sortfun.c)
+set(FACTRHS_SOURCE   factrhs.c)
+set(EVALUATN_SOURCE  evaluatn.c)
+
+if (patch-642)
+    # ⚠ ONE ENTRY PER PATCH, and each patch must touch ONLY files listed above.
+    # A patch that edits a HEADER cannot work this way -- every file including it
+    # would need the patched copy ahead of the source dir on the include path -- so
+    # keep patches single-source. (The stdin-EOF fix was deliberately rewritten to
+    # avoid a commline.h change for exactly this reason.)
+    set(PATCH_642_FILES
+        "clips-642-garbage-fact-teardown.patch"   # envrnbld.c -- see patches/README.md
+        "clips-642-stdin-eof-spin.patch"         # commline.c -- see patches/README.md
+        "clips-642-funcall-dangling-constructs.patch"
+		"clips-642-sort-dangling-constructs.patch"          # sortfun.c
+		"clips-642-stringtofact-dangling-constructs.patch"  # factrhs.c
+		"clips-642-fcbcall-dangling-constructs.patch")      # evaluatn.c  # miscfun.c  -- see patches/README.md
+
+    find_program(PATCH_EXECUTABLE
+        NAMES patch patch.exe
+        HINTS "$ENV{ProgramFiles}/Git/usr/bin" "$ENV{ProgramW6432}/Git/usr/bin"
+              "$ENV{ProgramFiles\(x86\)}/Git/usr/bin" "C:/Program Files/Git/usr/bin")
+
+    if (NOT PATCH_EXECUTABLE)
+        message(FATAL_ERROR
+            "patch-642=ON but no `patch` program was found.\n"
+            "Install one (Linux: patch; macOS: Xcode CLT; Windows: Git for Windows "
+            "ships patch.exe in <Git>/usr/bin), or configure with -Dpatch-642=OFF.")
+    endif ()
+
+    set(PATCHED_SRC_DIR "${CMAKE_CURRENT_BINARY_DIR}/patched-src")
+    file(MAKE_DIRECTORY "${PATCHED_SRC_DIR}")
+
+    # COPYONLY, so every reconfigure overwrites the (possibly already-patched) copy
+    # with pristine source before patching again -- that is what makes this
+    # idempotent. It also registers each source as a configure dependency.
+    configure_file(envrnbld.c "${PATCHED_SRC_DIR}/envrnbld.c" COPYONLY)
+    configure_file(commline.c "${PATCHED_SRC_DIR}/commline.c" COPYONLY)
+    configure_file(miscfun.c  "${PATCHED_SRC_DIR}/miscfun.c"  COPYONLY)
+    configure_file(sortfun.c  "${PATCHED_SRC_DIR}/sortfun.c"  COPYONLY)
+    configure_file(factrhs.c  "${PATCHED_SRC_DIR}/factrhs.c"  COPYONLY)
+    configure_file(evaluatn.c "${PATCHED_SRC_DIR}/evaluatn.c" COPYONLY)
+
+    foreach (_p IN LISTS PATCH_642_FILES)
+        set(_pf "${CMAKE_CURRENT_SOURCE_DIR}/../patches/core-6.4.2/${_p}")
+        if (NOT EXISTS "${_pf}")
+            message(FATAL_ERROR
+                "patch-642=ON but a patch is missing:\n  ${_pf}\n"
+                "Restore it, or configure with -Dpatch-642=OFF to build upstream "
+                "6.4.2 as shipped.")
+        endif ()
+        # Editing a patch must re-run configure, or a stale patched copy survives.
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_pf}")
+
+        execute_process(
+            COMMAND "${PATCH_EXECUTABLE}" -p1 -i "${_pf}"
+            WORKING_DIRECTORY "${PATCHED_SRC_DIR}"
+            RESULT_VARIABLE _rc
+            OUTPUT_VARIABLE _out
+            ERROR_VARIABLE  _out)
+
+        if (NOT _rc EQUAL 0)
+            message(FATAL_ERROR
+                "failed to apply ${_pf} (exit ${_rc}):\n${_out}\n"
+                "If upstream source changed, the patch needs rebasing. "
+                "Configure with -Dpatch-642=OFF to build 6.4.2 as shipped.")
+        endif ()
+        message(STATUS "core-6.4.2: applied ${_p} to a build-tree copy")
+    endforeach ()
+
+    set(ENVRNBLD_SOURCE "${PATCHED_SRC_DIR}/envrnbld.c")
+    set(COMMLINE_SOURCE  "${PATCHED_SRC_DIR}/commline.c")
+    set(MISCFUN_SOURCE   "${PATCHED_SRC_DIR}/miscfun.c")
+    set(SORTFUN_SOURCE   "${PATCHED_SRC_DIR}/sortfun.c")
+    set(FACTRHS_SOURCE   "${PATCHED_SRC_DIR}/factrhs.c")
+    set(EVALUATN_SOURCE  "${PATCHED_SRC_DIR}/evaluatn.c")
+endif()
 
 add_library(agenda OBJECT agenda.c setup.h envrnmnt.h entities.h usrsetup.h argacces.h
         expressn.h exprnops.h constrct.h userdata.h moduldef.h utility.h
@@ -159,7 +272,7 @@ add_library(clsltpsr OBJECT clsltpsr.c setup.h envrnmnt.h entities.h usrsetup.h
         scanner.h cstrnchk.h cstrnpsr.h cstrnutl.h default.h memalloc.h
         pprint.h prntutil.h router.h clsltpsr.h)
 
-add_library(commline OBJECT commline.c setup.h envrnmnt.h entities.h usrsetup.h
+add_library(commline OBJECT ${COMMLINE_SOURCE} setup.h envrnmnt.h entities.h usrsetup.h
         constant.h argacces.h expressn.h exprnops.h constrct.h userdata.h
         moduldef.h utility.h evaluatn.h insfun.h object.h constrnt.h
         multifld.h symbol.h match.h network.h ruledef.h agenda.h crstrtgy.h
@@ -406,7 +519,7 @@ add_library(engine OBJECT engine.c setup.h envrnmnt.h entities.h usrsetup.h agen
         rulecom.h retract.h router.h ruledlt.h sysdep.h watch.h engine.h
         lgcldpnd.h)
 
-add_library(envrnbld OBJECT envrnbld.c setup.h envrnmnt.h entities.h usrsetup.h
+add_library(envrnbld OBJECT ${ENVRNBLD_SOURCE} setup.h envrnmnt.h entities.h usrsetup.h
         bmathfun.h evaluatn.h constant.h commline.h emathfun.h engine.h
         lgcldpnd.h match.h network.h ruledef.h constrct.h userdata.h
         moduldef.h utility.h insfun.h object.h constrnt.h expressn.h
@@ -429,7 +542,7 @@ add_library(envrnmnt OBJECT envrnmnt.c setup.h envrnmnt.h entities.h usrsetup.h
         strngfun.h sysdep.h textpro.h watch.h dffctdef.h genrccom.h genrcfun.h
         dffnxfun.h globldef.h tmpltdef.h factbld.h classini.h)
 
-add_library(evaluatn OBJECT evaluatn.c setup.h envrnmnt.h entities.h usrsetup.h
+add_library(evaluatn OBJECT ${EVALUATN_SOURCE} setup.h envrnmnt.h entities.h usrsetup.h
         argacces.h expressn.h exprnops.h constrct.h userdata.h moduldef.h
         utility.h evaluatn.h constant.h insfun.h object.h constrnt.h
         multifld.h symbol.h match.h network.h ruledef.h agenda.h crstrtgy.h
@@ -562,6 +675,29 @@ add_library(factmch OBJECT factmch.c setup.h envrnmnt.h entities.h usrsetup.h dr
         memalloc.h prntutil.h reteutil.h rulecom.h router.h sysdep.h
         tmpltdef.h factbld.h factmch.h factmngr.h facthsh.h)
 
+# --- patched vendored sources (see patches/core-6.4.2/) ------------------------
+# CLAUDE.md offers two ways to track a change to vendored CLIPS source: a .patch
+# applied only at build time (checked-in source stays pristine), or an
+# APPLIED_CHANGES.md entry. This is the first: `core-6.4.2/factmngr.c` on disk is
+# byte-identical to upstream, and the patch is the record.
+#
+# ⚠ THE PATCH IS APPLIED TO A COPY IN THE BUILD TREE, NEVER IN PLACE. Patching
+# ${CMAKE_CURRENT_SOURCE_DIR} directly would:
+#   * leave a modified vendored .c in `git status`, which is exactly what the
+#     .patch mechanism exists to avoid;
+#   * not be idempotent -- the second `cmake` run would re-apply to already-patched
+#     source and fail (or litter .rej files);
+#   * make `patch -R` the only way back to a clean tree.
+# So the source is copied to ${CMAKE_CURRENT_BINARY_DIR}/patched-src/ and patched
+# there; `make clean` + reconfigure always starts from pristine upstream.
+#
+# What it fixes: 6.4.2 never frees facts that were retained and then retracted --
+# 6.4.1's DeallocateFactData returned FactData(theEnv)->GarbageFacts, and 6.4.2's GC
+# rework moved garbage facts onto the garbage frame and deleted that loop without
+# replacing it. This is upstream clipspy #73/#72. See patches/README.md for the
+# repro, the verification record, and why the instance-side twin is NOT patched.
+
+
 add_library(factmngr OBJECT factmngr.c setup.h envrnmnt.h entities.h usrsetup.h
         commline.h default.h constrnt.h evaluatn.h constant.h engine.h
         lgcldpnd.h match.h network.h ruledef.h constrct.h userdata.h
@@ -572,6 +708,16 @@ add_library(factmngr OBJECT factmngr.c setup.h envrnmnt.h entities.h usrsetup.h
         factmngr.h tmpltdef.h facthsh.h factmch.h factqury.h factrhs.h
         memalloc.h prntutil.h router.h strngrtr.h sysdep.h tmpltbsc.h
         tmpltfun.h tmpltutl.h watch.h cstrnchk.h)
+
+# ⚠ REQUIRED whenever a source is the patched build-tree copy. CLIPS uses quoted
+# includes (#include "setup.h"), which the compiler resolves relative to the
+# DIRECTORY OF THE INCLUDING FILE first -- so a source compiled out of
+# patched-src/ finds none of its ~50 headers and the build dies on the first one.
+# Harmless and correct when the patch is off, so it is set unconditionally rather
+# than guarded; the one thing that must not happen is it being conditional on a
+# variable someone later renames.
+# (include dirs for the patched sources are set in one block below, after
+#  every add_library, since target_include_directories requires the target to exist.)
 
 add_library(factprt OBJECT factprt.c setup.h envrnmnt.h entities.h usrsetup.h factgen.h
         reorder.h expressn.h exprnops.h constrct.h userdata.h moduldef.h
@@ -606,7 +752,7 @@ add_library(factrete OBJECT factrete.c setup.h envrnmnt.h entities.h usrsetup.h 
         tmpltdef.h facthsh.h incrrset.h memalloc.h reteutil.h rulecom.h
         router.h factrete.h)
 
-add_library(factrhs OBJECT factrhs.c setup.h envrnmnt.h entities.h usrsetup.h bload.h
+add_library(factrhs OBJECT ${FACTRHS_SOURCE} setup.h envrnmnt.h entities.h usrsetup.h bload.h
         utility.h evaluatn.h constant.h moduldef.h userdata.h insfun.h
         object.h constrct.h constrnt.h expressn.h exprnops.h multifld.h
         symbol.h match.h network.h ruledef.h agenda.h crstrtgy.h conscomp.h
@@ -877,7 +1023,7 @@ add_library(memalloc OBJECT memalloc.c setup.h envrnmnt.h entities.h usrsetup.h
         agenda.h crstrtgy.h conscomp.h extnfunc.h symblcmp.h cstrccom.h
         objrtmch.h)
 
-add_library(miscfun OBJECT miscfun.c setup.h envrnmnt.h entities.h usrsetup.h argacces.h
+add_library(miscfun OBJECT ${MISCFUN_SOURCE} setup.h envrnmnt.h entities.h usrsetup.h argacces.h
         expressn.h exprnops.h constrct.h userdata.h moduldef.h utility.h
         evaluatn.h constant.h insfun.h object.h constrnt.h multifld.h symbol.h
         match.h network.h ruledef.h agenda.h crstrtgy.h conscomp.h extnfunc.h
@@ -1237,7 +1383,7 @@ add_library(scanner OBJECT scanner.c setup.h envrnmnt.h entities.h usrsetup.h co
         ruledef.h agenda.h crstrtgy.h conscomp.h extnfunc.h symblcmp.h
         cstrccom.h objrtmch.h scanner.h)
 
-add_library(sortfun OBJECT sortfun.c setup.h envrnmnt.h entities.h usrsetup.h argacces.h
+add_library(sortfun OBJECT ${SORTFUN_SOURCE} setup.h envrnmnt.h entities.h usrsetup.h argacces.h
         expressn.h exprnops.h constrct.h userdata.h moduldef.h utility.h
         evaluatn.h constant.h insfun.h object.h constrnt.h multifld.h symbol.h
         match.h network.h ruledef.h agenda.h crstrtgy.h conscomp.h extnfunc.h
@@ -1404,34 +1550,82 @@ add_library(watch OBJECT watch.c setup.h envrnmnt.h entities.h usrsetup.h argacc
         match.h network.h ruledef.h agenda.h crstrtgy.h conscomp.h extnfunc.h
         symblcmp.h cstrccom.h objrtmch.h memalloc.h router.h watch.h)
 
-
+# --- include dirs for sources compiled from patched-src ------------------------
+# ⚠ MUST BE AFTER every add_library() above: target_include_directories requires the
+# target to already exist, and CMake reports "not built by this project" otherwise.
+# (Learned twice: once for commline, once for miscfun.)
+#
+# CLIPS uses quoted includes, which the compiler resolves relative to the including
+# FILE's directory first. A source compiled out of ${PATCHED_SRC_DIR} therefore finds
+# none of its headers without this. Harmless when patch-642=OFF, so it is set
+# unconditionally rather than guarded.
+foreach (_patched_target envrnbld commline miscfun sortfun factrhs evaluatn)
+	target_include_directories(${_patched_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+endforeach ()
 
 # public headers to install (all CLIPS headers; clips.h transitively includes the rest)
 file(GLOB HEADER_FILES "${CMAKE_CURRENT_SOURCE_DIR}/*.h")
 
 if(WIN32)
 
-    add_library(clips SHARED )
-    target_link_libraries(clips ${OBJNAMES})
+    # ⚠ A static-cli configure builds NO shared library -- it is a different artifact
+    # for a different audience, and with /MT in force a clips.dll here would carry its
+    # own CRT heap anyway. clips-static remains only as the intermediate clipscli links.
+    if(NOT static-cli)
+        add_library(clips SHARED )
+        target_link_libraries(clips ${OBJNAMES})
+    endif()
     add_library(clips-static ${OBJNAMES})
     target_link_libraries(clips-static ${OBJNAMES})
     add_executable(clipscli)
     if(static-cli)
-        set_property(TARGET clipscli PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")  # static link MSVC Runtime
+        # /MT comes from CMAKE_MSVC_RUNTIME_LIBRARY at the top of this file -- it has
+        # to be set before the OBJECT libraries exist. The per-target property that
+        # used to sit here governed nothing; see the note up there.
         target_link_libraries(clipscli main clips-static)
     else()
         target_link_libraries(clipscli main clips)
     endif()
-    install(FILES ${HEADER_FILES} DESTINATION include/clips-642)
-    install(TARGETS clipscli clips clips-static
-            RUNTIME DESTINATION bin
-            LIBRARY DESTINATION lib
-            ARCHIVE DESTINATION lib/static)
+    # --- what a static-cli build SHIPS -------------------------------------------
+    # ⚠ static-cli means ONE ARTIFACT: a self-contained interpreter that can be
+    # dropped anywhere with no dependencies. Not a library, not headers, not a DLL --
+    # just the executable. It is an uncommon build and exists for exactly that.
+    # So the install set is the CLI and nothing else; a consumer who wants libs or
+    # headers wants the DYNAMIC configure, which installs all of them as before.
+    #
+    # (The test and runtime-loader targets still BUILD in this configure -- they link
+    # `clips` and ctest needs them -- they are simply never installed. "Nothing else
+    # shipped" is about the install/package set, which is what ends up in the zip.)
+    #
+    # ⚠ On Windows there is a second reason not to ship the DLL from here: the /MT set
+    # at the top of this file applies to EVERY target in this configure, `clips`
+    # included (it links the same objects as clips-static). A DLL with a statically
+    # linked CRT has its own heap and CRT state, so memory allocated inside clips.dll
+    # and freed by the caller corrupts the heap. The published DLL comes from the
+    # dynamic configure, which is /MD.
+    if(static-cli)
+        install(TARGETS clipscli RUNTIME DESTINATION bin)
+        # The deliverable is the binary plus the licences it is distributed under.
+        # CLIPS itself is public domain (LICENSE-core); LICENSE is this project's.
+        # clipspy's BSD-3 licence is deliberately NOT here -- no clipspy in this build.
+        install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../LICENSE"
+                      "${CMAKE_CURRENT_SOURCE_DIR}/../LICENSE-core"
+                DESTINATION .)
+    else()
+        install(FILES ${HEADER_FILES} DESTINATION include/clips-642)
+        install(TARGETS clipscli clips clips-static
+                RUNTIME DESTINATION bin
+                LIBRARY DESTINATION lib
+                ARCHIVE DESTINATION lib/static)
+    endif()
 
 else()
 
-    add_library(clips SHARED )
-    target_link_libraries(clips ${OBJNAMES})
+    # ⚠ No shared library in a static-cli configure -- see the WIN32 branch above.
+    if(NOT static-cli)
+        add_library(clips SHARED )
+        target_link_libraries(clips ${OBJNAMES})
+    endif()
     add_library(clips-static ${OBJNAMES})
     target_link_libraries(clips-static ${OBJNAMES} )
     # `-s` (strip symbols at link) is obsolete on Apple's linker -- it emits
@@ -1440,10 +1634,14 @@ else()
     # is unreachable on macOS: -static has no static libc there, so mac is
     # dynamic-only.)
     if (NOT APPLE)
-        set_target_properties(clips PROPERTIES LINK_FLAGS_RELEASE -s)
+        if(NOT static-cli)
+            set_target_properties(clips PROPERTIES LINK_FLAGS_RELEASE -s)
+        endif()
         set_target_properties(clips-static PROPERTIES LINK_FLAGS_RELEASE -s)
     endif()
-    target_link_libraries(clips m)
+    if(NOT static-cli)
+        target_link_libraries(clips m)
+    endif()
     target_link_libraries(clips-static m)
     if(static-cli)
         set(CMAKE_FIND_LIBRARY_SUFFIXES ".a")
@@ -1459,9 +1657,78 @@ else()
         target_link_libraries(clipscli main clips )
         target_compile_options(clipscli PUBLIC "-fpic")
     endif()
-    install(FILES ${HEADER_FILES} DESTINATION include/clips-642)
-    install(TARGETS clipscli clips clips-static
-            RUNTIME DESTINATION bin
-            LIBRARY DESTINATION lib
-            ARCHIVE DESTINATION lib/static)
+    # --- what a static-cli build SHIPS -------------------------------------------
+    # ⚠ static-cli means ONE ARTIFACT: a self-contained interpreter that can be
+    # dropped anywhere with no dependencies. Not a library, not headers, not a DLL --
+    # just the executable. It is an uncommon build and exists for exactly that.
+    # So the install set is the CLI and nothing else; a consumer who wants libs or
+    # headers wants the DYNAMIC configure, which installs all of them as before.
+    #
+    # (The test and runtime-loader targets still BUILD in this configure -- they link
+    # `clips` and ctest needs them -- they are simply never installed. "Nothing else
+    # shipped" is about the install/package set, which is what ends up in the zip.)
+    if(static-cli)
+        install(TARGETS clipscli RUNTIME DESTINATION bin)
+        # The deliverable is the binary plus the licences it is distributed under.
+        # CLIPS itself is public domain (LICENSE-core); LICENSE is this project's.
+        # clipspy's BSD-3 licence is deliberately NOT here -- no clipspy in this build.
+        install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../LICENSE"
+                      "${CMAKE_CURRENT_SOURCE_DIR}/../LICENSE-core"
+                DESTINATION .)
+    else()
+        install(FILES ${HEADER_FILES} DESTINATION include/clips-642)
+        install(TARGETS clipscli clips clips-static
+                RUNTIME DESTINATION bin
+                LIBRARY DESTINATION lib
+                ARCHIVE DESTINATION lib/static)
+    endif()
 endif()
+
+# --- shared-library versioning: give libclips a SONAME -------------------------
+# Without this, libclips installs as a bare libclips.so / .dylib with no soname, so
+# EVERY core version installs to the same filename and the last `cmake --install`
+# silently wins. That is what let a clipspy wheel compile against 6.4.2 headers and
+# then import a 6.4.1 library with no diagnostic at all.
+#
+# ⚠ SOVERSION IS THE FULL 6.4.2, NOT "6", and that is deliberate. The conventional
+# choice would be SOVERSION 6 -- but 6.4.1 and 6.4.2 are NOT ABI-compatible: 6.4.2
+# removed FactData::GarbageFacts and InstanceData::InstanceGarbageList and grew
+# struct garbageFrame (see utility.h / factmngr.h / inscom.h). Declaring them both
+# "libclips.so.6" would keep exactly the collision this is meant to end. One soname
+# per release is the honest description of a tree that vendors each release
+# side-by-side; the cost is that consumers relink on a core bump, which this repo
+# does anyway.
+#
+# Windows is excluded: CMake does not version DLL filenames, so clips.dll is
+# unaffected either way, and stating it here keeps the intent explicit.
+#
+# Mirrors what runtime-loader already does for libdispatcher.
+# `if(TARGET clips)` rather than `if(NOT static-cli)`: a static-cli configure never
+# creates the shared library, and keying on the target's existence states that
+# directly instead of restating the condition that caused it.
+if(NOT WIN32 AND TARGET clips)
+    set_target_properties(clips PROPERTIES VERSION 6.4.2 SOVERSION 6.4.2)
+endif()
+
+# --- install rpath: make the INSTALLED clipscli actually runnable --------------
+# PRE-EXISTING DEFECT, not caused by the SOVERSION line above (verified against a
+# pre-SOVERSION install): libclips's install-name is @rpath/... (CMake's default on
+# Mach-O), CMake strips build-tree rpaths on install and adds nothing, so the
+# installed clipscli has NO LC_RPATH and dies at startup with
+#   dyld: Library not loaded: @rpath/libclips.6.4.2.dylib ... no LC_RPATH's found
+# The macOS release zip has therefore been shipping a CLI that cannot run, while
+# runtime-clips -- installed into the same bin/ -- works, because runtime-loader's
+# CMakeLists already sets this. Same two lines, same reasoning.
+#
+# Relative (@loader_path / $ORIGIN) keeps the install relocatable across prefixes:
+# clipscli lives in bin/, libclips in lib/. Windows has no rpath (DLLs are found
+# beside the exe or via PATH), so skip it there.
+#
+# Only affects the dynamic build; the static-cli configuration links libclips in.
+if (APPLE)
+    set_target_properties(clipscli PROPERTIES INSTALL_RPATH "@loader_path/../lib")
+elseif (NOT WIN32)
+    set_target_properties(clipscli PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
+endif ()
+
+

@@ -61,7 +61,7 @@ with open("lib/clips.cdef") as cdef_file:
 ffibuilder.set_source("_clips",
                       CLIPS_SOURCE,
                       libraries=["clips"],
-                      include_dirs=["../core-6.4.1/"])
+                      include_dirs=["../core-6.4.2/"])
 
 
 ffibuilder.cdef(CLIPS_CDEF)

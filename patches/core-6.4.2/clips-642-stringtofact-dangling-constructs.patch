@@ -1,0 +1,34 @@
+--- a/factrhs.c
++++ b/factrhs.c
+@@ -74,6 +74,7 @@
+ #include "tmpltpsr.h"
+ #include "tmpltrhs.h"
+ #include "tmpltutl.h"
++#include "constrct.h"   /* ConstructData -> DanglingConstructs */
+ 
+ #include "factrhs.h"
+ 
+@@ -566,6 +567,7 @@
+    struct expr *assertArgs, *tempPtr;
+    bool error = false;
+    UDFValue theResult;
++   int danglingConstructs;
+ 
+    /*=========================================*/
+    /* Open a string router and parse the fact */
+@@ -623,6 +625,7 @@
+    /*=============================================*/
+ 
+    IncrementClearReadyLocks(theEnv);
++   danglingConstructs = ConstructData(theEnv)->DanglingConstructs;
+    ExpressionInstall(theEnv,assertArgs); /* DR0836 */
+    whichField = 0;
+    for (tempPtr = assertArgs->nextArg; tempPtr != NULL; tempPtr = tempPtr->nextArg)
+@@ -632,6 +635,7 @@
+       whichField++;
+      }
+    ExpressionDeinstall(theEnv,assertArgs); /* DR0836 */
++   ConstructData(theEnv)->DanglingConstructs = danglingConstructs;
+    ReturnExpression(theEnv,assertArgs);
+    DecrementClearReadyLocks(theEnv);
+ 

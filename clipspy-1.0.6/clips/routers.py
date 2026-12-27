@@ -212,7 +212,7 @@ class Routers:
 
     def unread_router(self, router_name: str, characters: int) -> int:
         """Query the Router by the given name calling its `unread` callback."""
-        return lib.UnReadRouter(self._env, router_name.encode(), characters)
+        return lib.UnreadRouter(self._env, router_name.encode(), characters)
 
     def write_router(self, router_name: str, *args):
         """Send the given arguments to the given Router for writing."""
@@ -278,8 +278,8 @@ def read_function(env: ffi.CData, name: ffi.CData, context: ffi.CData):
 
 
 @ffi.def_extern()
-def unread_function(env: ffi.CData, char: ffi.CData,
-                    name: ffi.CData, context: ffi.CData):
+def unread_function(env: ffi.CData, name: ffi.CData,
+                    char: int, context: ffi.CData):
     router = ffi.from_handle(context)
 
     try:

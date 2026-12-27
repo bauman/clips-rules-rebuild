@@ -19,12 +19,15 @@ jobs:
           sudo apt-get update ;
           sudo apt-get install -y zip cmake make gcc python3-pip python3-cffi python3-setuptools python3-wheel ;
       # 6.31 / 6.40 / 6.4.1 are build-only regression checks. 6.4.2 is the published C library.
-      # build-642 is the default option, so non-6.4.2 steps must pass -Dbuild-642=OFF.
+      # One core per configure, selected with -DCLIPS_CORE=<id>. Valid ids:
+      # 631 640 641-4 641-5 641-6 642 70. The legacy -Dbuild-<id>=ON flags still
+      # work and map onto it, but a step must never set two cores: they all define
+      # the targets clips / clips-static / clipscli and would collide.
       - name: build static 6.31 release (check only)
         run:
           mkdir cmake-build-static-631-release ;
           cd cmake-build-static-631-release ;
-          cmake -Dbuild-631=ON -Dbuild-642=OFF -Dstatic-cli=ON  -DCMAKE_INSTALL_PREFIX=/usr   .. ;
+          cmake -DCLIPS_CORE=631   -Dstatic-cli=ON  -DCMAKE_INSTALL_PREFIX=/usr   .. ;
           cmake --build .  --config Release  ;
           sudo cmake --install . ;
           cd .. ;
@@ -33,7 +36,7 @@ jobs:
         run:
           mkdir cmake-build-dynamic-631-release ;
           cd cmake-build-dynamic-631-release ;
-          cmake -Dbuild-631=ON -Dbuild-642=OFF -Dstatic-cli=OFF -DCMAKE_INSTALL_PREFIX=/usr .. ;
+          cmake -DCLIPS_CORE=631   -Dstatic-cli=OFF -DCMAKE_INSTALL_PREFIX=/usr .. ;
           cmake --build .  --config Release  ;
           sudo cmake --install . ;
           cd .. ;
@@ -46,7 +49,7 @@ jobs:
         run:
           mkdir cmake-build-static-640-release ;
           cd cmake-build-static-640-release ;
-          cmake -Dbuild-640=ON -Dbuild-642=OFF -Dstatic-cli=ON  -DCMAKE_INSTALL_PREFIX=/usr .. ;
+          cmake -DCLIPS_CORE=640   -Dstatic-cli=ON  -DCMAKE_INSTALL_PREFIX=/usr .. ;
           cmake --build .  --config Release  ;
           sudo cmake --install . ;
           cd .. ;
@@ -55,7 +58,7 @@ jobs:
         run:
           mkdir cmake-build-dynamic-640-release ;
           cd cmake-build-dynamic-640-release ;
-          cmake -Dbuild-640=ON -Dbuild-642=OFF -Dstatic-cli=OFF -DCMAKE_INSTALL_PREFIX=/usr .. ;
+          cmake -DCLIPS_CORE=640   -Dstatic-cli=OFF -DCMAKE_INSTALL_PREFIX=/usr .. ;
           cmake --build .  --config Release  ;
           ctest;
           sudo cmake --install . ;
@@ -73,7 +76,7 @@ jobs:
         run:
           mkdir cmake-build-static-641-release ;
           cd cmake-build-static-641-release ;
-          cmake -Dbuild-641-6=ON -Dbuild-642=OFF -Dstatic-cli=ON  -DCMAKE_INSTALL_PREFIX=/usr .. ;
+          cmake -DCLIPS_CORE=641-6 -Dstatic-cli=ON  -DCMAKE_INSTALL_PREFIX=/usr .. ;
           cmake --build .  --config Release  ;
           sudo cmake --install . ;
           cd .. ;
@@ -82,21 +85,12 @@ jobs:
         run:
           mkdir cmake-build-dynamic-641-release ;
           cd cmake-build-dynamic-641-release ;
-          cmake -Dbuild-641-6=ON -Dbuild-642=OFF -Dstatic-cli=OFF -DCMAKE_INSTALL_PREFIX=/usr .. ;
+          cmake -DCLIPS_CORE=641-6 -Dstatic-cli=OFF -DCMAKE_INSTALL_PREFIX=/usr .. ;
           cmake --build .  --config Release  ;
           ctest;
           sudo cmake --install . ;
           cd .. ;
           file /usr/bin/clipscli  ;
-      # clipspy stays on 6.4.1 (imports against the 6.4.1 install just above, before 6.4.2 lands).
-      - name: build clipspy-1.0.6
-        run:
-          cd clipspy-1.0.6 ;
-          python3 setup.py bdist_wheel ;
-          cd dist ;
-          pip3 install --break-system-packages --upgrade --force-reinstall *.whl ;
-          sudo ldconfig ;
-          python3 -c "import clips" ;
       # 6.4.2 is the published C library (installed last so the release zip captures it).
       #
       # PACKAGING: the release zip is built from a DESTDIR-staged copy of the install,
@@ -121,7 +115,7 @@ jobs:
         run:
           mkdir cmake-build-static-642-release ;
           cd cmake-build-static-642-release ;
-          cmake -Dbuild-642=ON -Dstatic-cli=ON  -DCMAKE_INSTALL_PREFIX=/usr .. ;
+          cmake -DCLIPS_CORE=642   -Dstatic-cli=ON  -DCMAKE_INSTALL_PREFIX=/usr .. ;
           cmake --build .  --config Release  ;
           DESTDIR=$GITHUB_WORKSPACE/stage-static-642 cmake --install . ;
           sudo cmake --install . ;
@@ -135,7 +129,7 @@ jobs:
         run:
           mkdir cmake-build-dynamic-642-release ;
           cd cmake-build-dynamic-642-release ;
-          cmake -Dbuild-642=ON -Dstatic-cli=OFF -DCMAKE_INSTALL_PREFIX=/usr .. ;
+          cmake -DCLIPS_CORE=642   -Dstatic-cli=OFF -DCMAKE_INSTALL_PREFIX=/usr .. ;
           cmake --build .  --config Release  ;
           ctest;
           DESTDIR=$GITHUB_WORKSPACE/stage-dynamic-642 cmake --install . ;
@@ -146,6 +140,31 @@ jobs:
           zip -r -y ../release-artifacts/clips-642-${{ matrix.os }}-${GITHUB_RUN_NUMBER}.zip usr ;
           cd .. ;
           file /usr/bin/clipscli  ;
+      # clipspy 1.0.6 is built against 6.4.2 -- the same core we publish.
+      #
+      # ORDER MATTERS, in BOTH directions:
+      #   * clips_build.py compiles the cffi shim with include_dirs=["../core-6.4.2/"],
+      #     so the HEADERS come from the vendored source tree, not from the install.
+      #   * the extension links -lclips and resolves libclips.so at import time, so the
+      #     LIBRARY comes from /usr/lib. libclips.so carries no SOVERSION, so each
+      #     install overwrites the last -- whichever core was installed MOST RECENTLY
+      #     is what `import clips` loads.
+      # Build headers and runtime library must therefore be the same version, which
+      # means this step has to run AFTER the 6.4.2 install above. Moving it back before
+      # the 6.4.2 steps silently reintroduces a 6.4.2-headers / 6.4.1-library wheel.
+      #
+      # It also has to stay AFTER the release-zip staging: the zips are built from
+      # DESTDIR copies, so a pip install cannot pollute them, but the sudo install they
+      # share must already have happened for the import test to find libclips.so.
+      - name: build clipspy-1.0.6
+        run:
+          cd clipspy-1.0.6 ;
+          python3 setup.py bdist_wheel ;
+          cd dist ;
+          pip3 install --break-system-packages --upgrade --force-reinstall *.whl ;
+          sudo ldconfig ;
+          cd $GITHUB_WORKSPACE ;
+          python3 -c "import clips; e = clips.Environment(); print('clips', e.eval('(+ 1 2)'))" ;
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:

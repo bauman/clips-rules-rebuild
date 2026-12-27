@@ -1,0 +1,71 @@
+--- a/commline.c
++++ b/commline.c
+@@ -117,6 +117,28 @@
+ 
+ #include "commline.h"
+ 
++/*===========================================================================*/
++/* StdinCanYieldMoreInput: is STDIN a terminal?                              */
++/*                                                                           */
++/* Used only by DefaultGetNextEvent to tell a TRANSIENT end-of-file from a    */
++/* PERMANENT one. On a tty, EOF is a keystroke (Ctrl-D) and further input     */
++/* legitimately follows -- confirmed on a pty: stock CLIPS stays alive after  */
++/* Ctrl-D and accepts more commands. A pipe whose writers have all closed, or */
++/* a regular file read to its end, cannot produce anything further.           */
++/*                                                                           */
++/* Conservative on purpose: anything that is not clearly a non-tty is treated */
++/* as "may yield more", preserving the historical behaviour.                 */
++/*===========================================================================*/
++#if WIN_MVC
++#include <io.h>
++#define StdinCanYieldMoreInput() (_isatty(_fileno(stdin)) != 0)
++#elif UNIX_V || LINUX || DARWIN || UNIX_7 || WIN_GCC
++#include <unistd.h>
++#define StdinCanYieldMoreInput() (isatty(0) != 0)
++#else
++#define StdinCanYieldMoreInput() (true)
++#endif
++
+ /***************/
+ /* DEFINITIONS */
+ /***************/
+@@ -1086,8 +1108,38 @@
+ 
+    inchar = ReadRouter(theEnv,STDIN);
+ 
+-   if (inchar == EOF) inchar = '\n';
++   if (inchar == EOF)
++     {
++      /*==================================================================*/
++      /* Converting EOF to a newline is what lets a final command with no  */
++      /* trailing newline still execute, so it must be kept. But           */
++      /* CommandLoop calls this from an unbounded while(true): doing it on  */
++      /* EVERY EOF means an exhausted STDIN -- a closed pipe, or a          */
++      /* redirected file read to its end -- spins at 100% CPU forever,      */
++      /* appending newlines and reprinting the prompt.                      */
++      /*                                                                   */
++      /* Leave only when BOTH are true:                                     */
++      /*                                                                   */
++      /*   1. STDIN cannot yield more input. On a tty EOF is transient --    */
++      /*      Ctrl-D, with more commands to follow -- so terminals keep the  */
++      /*      historical behaviour exactly and this fix cannot change an     */
++      /*      interactive session.                                           */
++      /*   2. The command buffer is empty. If text is pending, this EOF is   */
++      /*      terminating that last command: translate it so the loop runs   */
++      /*      it, and leave on the next EOF once the buffer has drained.     */
++      /*                                                                   */
++      /* Exiting matches the `exit` command exactly -- ExitCommand with no   */
++      /* argument is this same ExitRouter(theEnv,EXIT_SUCCESS).              */
++      /*==================================================================*/
+ 
++      if ((! StdinCanYieldMoreInput()) &&
++          ((CommandLineData(theEnv)->CommandString == NULL) ||
++           (CommandLineData(theEnv)->CommandString[0] == '\0')))
++        { ExitRouter(theEnv,EXIT_SUCCESS); }
++
++      inchar = '\n';
++     }
++
+    ExpandCommandString(theEnv,(char) inchar);
+   }
+ 

@@ -22,6 +22,15 @@
  * `void name(Environment*, UDFContext*, UDFValue*)`, so the wrapper author
  * already controls the name.
  *
+ * ⚠ The name must also not collide with the CORE's own public API, which the rule
+ * above did not anticipate, because that collision arrives on a core upgrade rather
+ * than from another plugin. CLIPS 7.0 added `bool IsPrime(size_t)` to utility.h; it
+ * is absent from 6.4.2. The example plugin here had exported `IsPrime`, so against
+ * 7.0 headers it simply did not compile ("conflicting types for 'IsPrime'"). It now
+ * exports `IsPrimeASM`. A compile error is the benign outcome: a collision whose
+ * signature happened to MATCH would link instead, and the dispatcher would resolve
+ * whichever the loader found first. Prefer names a core is unlikely to take.
+ *
  * CONSTRAINT -- a library is identified by the LITERAL PATH STRING you pass, and
  * nothing else. No canonicalisation is performed. So:
  *
@@ -31,6 +40,45 @@
  * are TWO libraries as far as the loader is concerned, even when they are the
  * same file -- the second is refused with -4, and the library is dlopen'd twice.
  * Use ONE consistent spelling for a given library across your whole rule base.
+ *
+ * CONTRACT -- the library string is passed VERBATIM to dlopen()/LoadLibrary().
+ * The loader does not interpret it, canonicalise it, probe the filesystem, add a
+ * prefix or extension, or fall back to another spelling. It is `_strdup`d as the
+ * table key and handed to the platform loader exactly as the fact supplied it.
+ *
+ * So RESOLUTION IS THE PLATFORM LOADER'S BEHAVIOUR, AND THEREFORE THE CALLER'S
+ * RESPONSIBILITY. There is no required form -- absolute, relative and bare names
+ * are all accepted, and each means whatever the host OS says it means. If you
+ * pass "./libcube.so" and it is not in the current directory, that is the
+ * platform loader's answer, not a defect here; the failure is reported faithfully
+ * (`loaded -3`) rather than papered over. Deliberate, per the enforcement-vs-
+ * contracts stance: a partial guard here would have to guess which spelling you
+ * meant, and would only create a false sense of protection.
+ *
+ * ⚠ What that delegation costs you is PORTABILITY, because the two loaders do NOT
+ * agree (measured 2026-12-22, Windows Server 2022 vs POSIX):
+ *
+ *     spelling        POSIX dlopen                 Windows LoadLibrary
+ *     --------        ------------                 -------------------
+ *     "libcube.so"    LD_LIBRARY_PATH, cache,      exe dir, system dirs, cwd,
+ *     / "cube.dll"    default dirs -- NOT cwd      then PATH
+ *     "./libcube.so"  STRICTLY cwd                 appended to EVERY search token
+ *     / "./cube.dll"                               -- resolves beside the .exe
+ *     "/abs/path"     exactly that file            exactly that file
+ *
+ * Only the absolute form means the same thing on both. Verified: with the exe in
+ * C:\iso and cwd C:\probe, BOTH "cube.dll" and "./cube.dll" loaded when only
+ * C:\iso held the DLL -- POSIX would have failed the "./" case.
+ *
+ * ⚠ Note also that a relative or bare name on Windows is a DLL-HIJACKING surface,
+ * and the name arrives from a CLIPS FACT -- so a relative name in rule data can be
+ * satisfied by any directory earlier in the search order, PATH included. Another
+ * reason an absolute path is the recommended spelling, though not a required one.
+ *
+ * The literal-string identity rule still holds and still catches the overlap: a
+ * rule base using both spellings gets `loaded -4` on the second with an error slot
+ * naming the first, which is exactly right -- but note the two spellings are the
+ * SAME FILE there, which cannot happen on POSIX.
  *
  * This is deliberate, and it is worth being explicit about why there is no guard:
  * path canonicalisation cannot be made correct, so a partial attempt would only
@@ -118,7 +166,7 @@
  *       (deffunction NAME ($?args) (Dispatch NAME (expand$ ?args)))
  *     The loader stays entirely signature-agnostic -- any exported symbol can be
  *     wrapped without declaring anything, which is right for ordinary scalar
- *     functions (see the Cube / IsOdd / IsPrime examples). CLIPS accepts any call,
+ *     functions (see the Cube / IsOdd / IsPrimeASM examples). CLIPS accepts any call,
  *     so ALL validation lands in the plugin, which reports refusal as FAIL.
  *     CAVEAT: a $?args parameter FLATTENS multifields. Calling
  *         (F (create$ 1 2 3) (create$ 4 5))

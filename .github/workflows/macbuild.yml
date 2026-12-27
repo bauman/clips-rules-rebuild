@@ -29,13 +29,16 @@ jobs:
       # NOTE: mac builds are dynamic-only. The static-cli path passes `-static`
       # linker flags, which macOS does not support (no static libc / crt0.o).
       # Prefix is /usr/local because /usr is SIP-protected and not writable.
-      # build-642 is the default option, so non-6.4.2 steps pass -Dbuild-642=OFF.
+      # One core per configure, selected with -DCLIPS_CORE=<id>. Valid ids:
+      # 631 640 641-4 641-5 641-6 642 70. The legacy -Dbuild-<id>=ON flags still
+      # work and map onto it, but a step must never set two cores: they all define
+      # the targets clips / clips-static / clipscli and would collide.
       # 6.40 / 6.4.1 are build-only checks; 6.4.2 is the published C library.
       - name: build dynamic 6.40 release (check only)
         run: |
           mkdir cmake-build-dynamic-640-release
           cd cmake-build-dynamic-640-release
-          cmake -Dbuild-640=ON -Dbuild-642=OFF -Dstatic-cli=OFF ..
+          cmake -DCLIPS_CORE=640   -Dstatic-cli=OFF ..
           cmake --build . --config Release
           ctest
 
@@ -43,20 +46,10 @@ jobs:
         run: |
           mkdir cmake-build-dynamic-641-release
           cd cmake-build-dynamic-641-release
-          cmake -Dbuild-641-6=ON -Dbuild-642=OFF -Dstatic-cli=OFF -DCMAKE_INSTALL_PREFIX=/usr/local ..
+          cmake -DCLIPS_CORE=641-6 -Dstatic-cli=OFF -DCMAKE_INSTALL_PREFIX=/usr/local ..
           cmake --build . --config Release
           ctest
           sudo cmake --install .
-
-      # clipspy stays on 6.4.1 (imports against the 6.4.1 install above, before 6.4.2 lands).
-      - name: build clipspy-1.0.6
-        run: |
-          cd clipspy-1.0.6
-          LIBRARY_PATH=/usr/local/lib python3 setup.py bdist_wheel
-          ls dist
-          pip3 install --upgrade --force-reinstall dist/*.whl
-          cd ..
-          DYLD_LIBRARY_PATH=/usr/local/lib python3 -c "import clips"
 
       # 6.4.2 is the published C library (installed last).
       #
@@ -81,7 +74,7 @@ jobs:
         run: |
           mkdir cmake-build-dynamic-642-release
           cd cmake-build-dynamic-642-release
-          cmake -Dbuild-642=ON -Dstatic-cli=OFF -DCMAKE_INSTALL_PREFIX=/usr/local ..
+          cmake -DCLIPS_CORE=642   -Dstatic-cli=OFF -DCMAKE_INSTALL_PREFIX=/usr/local ..
           cmake --build . --config Release
           ctest
           DESTDIR="$GITHUB_WORKSPACE/stage-dynamic-642" cmake --install .
@@ -92,6 +85,33 @@ jobs:
           zip -r -y ../release-artifacts/clips-642-${{ matrix.os }}-${GITHUB_RUN_NUMBER}.zip usr
           cd ..
           file /usr/local/bin/clipscli
+
+      # clipspy 1.0.6 is built against 6.4.2 -- the same core we publish.
+      #
+      # ORDER MATTERS, in BOTH directions:
+      #   * clips_build.py compiles the cffi shim with include_dirs=["../core-6.4.2/"],
+      #     so the HEADERS come from the vendored source tree, not from the install.
+      #   * the extension links -lclips and resolves libclips.dylib at import time, so
+      #     the LIBRARY comes from /usr/local/lib. The dylib carries no SOVERSION, so
+      #     each install overwrites the last -- whichever core was installed MOST
+      #     RECENTLY is what `import clips` loads.
+      # Build headers and runtime library must therefore be the same version, which
+      # means this step has to run AFTER the 6.4.2 install above. Moving it back before
+      # the 6.4.2 steps silently reintroduces a 6.4.2-headers / 6.4.1-library wheel.
+      #
+      # LIBRARY_PATH lets clang find the dylib at link time; DYLD_LIBRARY_PATH is needed
+      # at import time because /usr/local/lib is NOT on the default dyld search path.
+      # The `cd ..` before the import is not cosmetic: clipspy-1.0.6/ contains a local
+      # `clips/` source package that shadows the installed one, so importing from inside
+      # that directory tests the source tree instead of the wheel.
+      - name: build clipspy-1.0.6
+        run: |
+          cd clipspy-1.0.6
+          LIBRARY_PATH=/usr/local/lib python3 setup.py bdist_wheel
+          ls dist
+          pip3 install --upgrade --force-reinstall dist/*.whl
+          cd ..
+          DYLD_LIBRARY_PATH=/usr/local/lib python3 -c "import clips; e = clips.Environment(); print('clips', e.eval('(+ 1 2)'))"
 
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
