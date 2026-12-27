@@ -16,15 +16,17 @@ jobs:
         # which is a runner-availability error, not a build failure. Nothing in this
         # repo can fix it, so the leg is gone.
         #
-        # macos-15-intel restores an older-macOS regression leg (added 2026-12-27).
-        # ⚠ It is x86_64, NOT arm64: per actions/runner-images, macOS 15 x64 is
-        # `macos-15-intel` / `macos-15-large`, while bare `macos-15` is the arm64
-        # image. So the older-OS coverage we regained is on Intel, whereas the
-        # retired macos-14 leg was Apple Silicon. If an older-OS ARM64 leg is wanted
-        # too, that is bare `macos-15`.
+        # macos-15-intel added 2026-12-27, and x86_64 is the POINT of it, not a
+        # compromise. Older macOS is only worth testing on INTEL hardware: Intel Macs
+        # are the ones that get stuck on an older release, while Apple Silicon can run
+        # 26. So there is deliberately NO older-OS arm64 leg, and bare `macos-15`
+        # (the arm64 image) is not wanted here.
         #
-        # Coverage now: macos-26 (arm64) + macos-26-intel (x64) on the current OS,
-        # and macos-15-intel (x64) one major version back.
+        # Per actions/runner-images, macOS 15 x64 is `macos-15-intel` / `macos-15-large`
+        # and bare `macos-15` is arm64, so the label below is the x64 one.
+        #
+        # Coverage: arm64 on the current OS (macos-26), and Intel on both the current
+        # OS (macos-26-intel) and one version back (macos-15-intel).
         os: [ macos-15-intel, macos-26, macos-26-intel ]
     steps:
       - uses: actions/checkout@v5
